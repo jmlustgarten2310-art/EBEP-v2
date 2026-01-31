@@ -1,0 +1,350 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ÉduAdapt - Inclusion Scolaire IA</title>
+    
+    <!-- Tailwind CSS pour le style -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+    
+    <!-- React & Babel pour le fonctionnement sans build -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <script>
+      // Polyfill crucial pour éviter l'erreur "process is not defined" dans le navigateur
+      // L'environnement injectera la clé dans process.env.API_KEY
+      window.process = window.process || { env: {} };
+
+      // Configuration Tailwind
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: { sans: ['Inter', 'sans-serif'] },
+            borderRadius: { '4xl': '2rem' }
+          }
+        }
+      }
+    </script>
+
+    <style>
+        body { background-color: #f8fafc; color: #1e293b; }
+        @media print {
+            .no-print { display: none !important; }
+            .main-card { border: none !important; box-shadow: none !important; padding: 0 !important; }
+            body { background: white !important; }
+        }
+        .fade-in { animation: fadeIn 0.4s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        
+        /* Spinner pour le chargement */
+        .loader {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #4f46e5;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <!-- Application React en mode module transpiliée par Babel -->
+    <script type="text/babel" data-type="module">
+        import React, { useState, useEffect } from 'https://esm.sh/react@19.2.4';
+        import { createRoot } from 'https://esm.sh/react-dom@19.2.4/client';
+        import { GoogleGenAI, Type } from 'https://esm.sh/@google/genai@1.39.0';
+
+        /** --- CONSTANTES --- **/
+
+        const DISORDERS = [
+          'Dyslexie', 'Dyspraxie', 'Dyscalculie', 'Dysorthographie', 
+          'Dysphasie', 'TDAH', 'TSA (Autisme)', 'HPI', 'Troubles Moteurs'
+        ];
+
+        const GRADES = ['Maternelle', 'CP', 'CE1', 'CE2', 'CM1', 'CM2', '6ème', '5ème', '4ème', '3ème', 'Lycée'];
+        const SUBJECTS = ['Français', 'Maths', 'Histoire-Géo', 'Sciences', 'Langues', 'Arts', 'EPS'];
+
+        /** --- APPLICATION PRINCIPALE --- **/
+
+        const App = () => {
+          const [step, setStep] = useState(1);
+          const [loading, setLoading] = useState(false);
+          const [error, setError] = useState(null);
+          
+          const [student, setStudent] = useState({ name: '', grade: GRADES[1], disorders: [], notes: '' });
+          const [activity, setActivity] = useState({ title: '', description: '', subject: SUBJECTS[0] });
+          const [result, setResult] = useState(null);
+
+          const toggleDisorder = (d) => {
+            setStudent(s => ({
+              ...s, 
+              disorders: s.disorders.includes(d) ? s.disorders.filter(x => x !== d) : [...s.disorders, d]
+            }));
+          };
+
+          const handleGenerate = async () => {
+            if (!activity.title || !activity.description) {
+              setError("Veuillez décrire l'activité.");
+              return;
+            }
+            
+            setLoading(true);
+            setError(null);
+
+            try {
+              // Initialisation avec la clé API de l'environnement
+              const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+              
+              const prompt = `En tant qu'expert en inclusion scolaire et besoins éducatifs particuliers (EBEP), propose des adaptations pédagogiques concrètes pour cet élève :
+              - Niveau : ${student.grade}
+              - Troubles : ${student.disorders.join(', ')}
+              - Notes complémentaires : ${student.notes || 'Aucune'}
+
+              Activité à adapter :
+              - Discipline : ${activity.subject}
+              - Titre : ${activity.title}
+              - Description : ${activity.description}
+
+              Tu dois répondre au format JSON pur selon le schéma. Tes propositions doivent être pratiques pour l'enseignant.`;
+
+              const response = await ai.models.generateContent({
+                model: "gemini-3-pro-preview",
+                contents: prompt,
+                config: {
+                  responseMimeType: "application/json",
+                  responseSchema: {
+                    type: Type.OBJECT,
+                    properties: {
+                      suggestions: {
+                        type: Type.ARRAY,
+                        items: {
+                          type: Type.OBJECT,
+                          properties: {
+                            category: { type: Type.STRING, description: "Catégorie (ex: Support, Consignes, Temps...)" },
+                            action: { type: Type.STRING, description: "Action concrète" },
+                            explanation: { type: Type.STRING, description: "Justification pédagogique" }
+                          },
+                          required: ["category", "action", "explanation"]
+                        }
+                      },
+                      generalAdvice: { type: Type.STRING, description: "Conseil global" }
+                    },
+                    required: ["suggestions", "generalAdvice"]
+                  }
+                }
+              });
+
+              if (!response.text) {
+                throw new Error("L'IA n'a pas renvoyé de réponse exploitable.");
+              }
+
+              const jsonResponse = JSON.parse(response.text.trim());
+              setResult(jsonResponse);
+              setStep(3);
+            } catch (err) {
+              console.error("Erreur génération:", err);
+              setError(`Une erreur est survenue lors de l'analyse : ${err.message}`);
+            } finally {
+              setLoading(false);
+            }
+          };
+
+          return (
+            <div className="min-h-screen flex flex-col">
+              {/* Header */}
+              <header className="bg-white border-b border-slate-200 h-16 flex items-center justify-between px-6 sticky top-0 z-50 no-print">
+                <div className="flex items-center gap-2">
+                  <div className="bg-indigo-600 p-2 rounded-xl text-white">
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path></svg>
+                  </div>
+                  <span className="font-black text-xl tracking-tighter uppercase text-slate-800">ÉduAdapt</span>
+                </div>
+                <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest hidden sm:block">Inclusion Scolaire Intelligent</div>
+              </header>
+
+              {/* Contenu principal */}
+              <main className="flex-1 max-w-3xl mx-auto w-full p-4 sm:p-8">
+                
+                {/* Indicateur d'étapes */}
+                <div className="flex justify-center items-center gap-4 mb-10 no-print">
+                  {[1, 2, 3].map(i => (
+                    <div key={i} className={`h-2 rounded-full transition-all duration-500 ${step >= i ? 'bg-indigo-600 w-12' : 'bg-slate-200 w-6'}`} />
+                  ))}
+                </div>
+
+                {error && (
+                  <div className="bg-red-50 border border-red-100 text-red-600 p-4 rounded-2xl mb-6 text-sm font-bold flex items-center gap-3 no-print">
+                    <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" /></svg>
+                    {error}
+                  </div>
+                )}
+
+                <div className="bg-white rounded-[2.5rem] shadow-2xl shadow-slate-200/50 border border-slate-100 overflow-hidden main-card fade-in">
+                  
+                  {/* Étape 1 : Profil */}
+                  {step === 1 && (
+                    <div className="p-8 sm:p-12 space-y-8">
+                      <div className="text-center">
+                        <h2 className="text-2xl font-black text-slate-800">Profil de l'élève</h2>
+                        <p className="text-slate-500 text-sm">Précisez les besoins spécifiques de l'élève.</p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <input 
+                          type="text" placeholder="Prénom de l'élève" 
+                          className="px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-indigo-500 font-medium transition-all"
+                          value={student.name} onChange={e => setStudent({...student, name: e.target.value})}
+                        />
+                        <select 
+                          className="px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-indigo-500 font-medium transition-all"
+                          value={student.grade} onChange={e => setStudent({...student, grade: e.target.value})}
+                        >
+                          {GRADES.map(g => <option key={g} value={g}>{g}</option>)}
+                        </select>
+                      </div>
+                      <div className="space-y-3">
+                        <p className="text-[10px] font-black uppercase text-slate-400 tracking-widest ml-1">Besoins particuliers (Dys, TDAH, etc.)</p>
+                        <div className="flex flex-wrap gap-2">
+                          {DISORDERS.map(d => (
+                            <button 
+                              key={d} onClick={() => toggleDisorder(d)}
+                              className={`px-4 py-2 rounded-xl text-xs font-bold border-2 transition-all ${student.disorders.includes(d) ? 'bg-indigo-600 border-indigo-600 text-white shadow-lg' : 'bg-white border-slate-100 text-slate-400 hover:border-slate-200'}`}
+                            >
+                              {d}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <p className="text-[10px] font-black uppercase text-slate-400 tracking-widest ml-1">Notes complémentaires (Optionnel)</p>
+                        <textarea 
+                          placeholder="Ex: Utilise un ordinateur, fatigue rapide le soir..."
+                          className="w-full px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-indigo-500 min-h-[80px]"
+                          value={student.notes} onChange={e => setStudent({...student, notes: e.target.value})}
+                        />
+                      </div>
+                      <button 
+                        onClick={() => student.disorders.length > 0 ? setStep(2) : setError("Sélectionnez au moins un besoin.")}
+                        className="w-full py-5 bg-slate-900 text-white rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-indigo-700 transition-all shadow-xl"
+                      >
+                        Suivant
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Étape 2 : Activité */}
+                  {step === 2 && (
+                    <div className="p-8 sm:p-12 space-y-8 fade-in">
+                      <div className="text-center">
+                        <h2 className="text-2xl font-black text-slate-800">L'activité pédagogique</h2>
+                        <p className="text-slate-500 text-sm">Décrivez la séance à adapter.</p>
+                      </div>
+                      <div className="space-y-4">
+                        <select 
+                          className="w-full px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
+                          value={activity.subject} onChange={e => setActivity({...activity, subject: e.target.value})}
+                        >
+                          {SUBJECTS.map(s => <option key={s} value={s}>{s}</option>)}
+                        </select>
+                        <input 
+                          type="text" placeholder="Titre de la séance" 
+                          className="w-full px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
+                          value={activity.title} onChange={e => setActivity({...activity, title: e.target.value})}
+                        />
+                        <textarea 
+                          placeholder="Consignes prévues (ex: Lire le chapitre 3 et répondre aux questions de compréhension...)"
+                          className="w-full px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-indigo-500 min-h-[150px]"
+                          value={activity.description} onChange={e => setActivity({...activity, description: e.target.value})}
+                        />
+                      </div>
+                      <div className="flex gap-4">
+                        <button onClick={() => setStep(1)} className="flex-1 py-5 text-slate-400 font-bold text-xs uppercase tracking-widest hover:text-slate-600 transition-colors">Retour</button>
+                        <button 
+                          onClick={handleGenerate} disabled={loading}
+                          className="flex-[2] py-5 bg-indigo-600 text-white rounded-2xl font-black uppercase tracking-widest text-xs shadow-xl disabled:bg-indigo-300 flex items-center justify-center gap-3 transition-all transform active:scale-95"
+                        >
+                          {loading ? (
+                            <>
+                              <div className="loader"></div>
+                              Analyse par l'IA...
+                            </>
+                          ) : 'Obtenir les adaptations'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Étape 3 : Résultats */}
+                  {step === 3 && result && (
+                    <div className="p-8 sm:p-12 space-y-8 fade-in">
+                      <div className="flex flex-col sm:flex-row justify-between items-start gap-4 border-b border-slate-100 pb-8">
+                        <div>
+                          <span className="text-[10px] font-black uppercase text-indigo-500 tracking-[0.2em]">Fiche d'aide personnalisée</span>
+                          <h2 className="text-3xl font-black text-slate-800 uppercase leading-none mt-2">{student.name || "L'élève"}</h2>
+                          <div className="flex flex-wrap gap-2 mt-4">
+                             {student.disorders.map(d => (
+                               <span key={d} className="bg-indigo-50 text-indigo-600 text-[9px] font-black px-3 py-1 rounded-full uppercase tracking-wider">{d}</span>
+                             ))}
+                             <span className="bg-slate-100 text-slate-500 text-[9px] font-black px-3 py-1 rounded-full uppercase tracking-wider">{student.grade}</span>
+                          </div>
+                        </div>
+                        <div className="text-right hidden sm:block">
+                           <p className="text-[10px] font-black uppercase text-slate-300 tracking-widest">Activité</p>
+                           <p className="text-sm font-bold text-slate-600">{activity.title}</p>
+                           <p className="text-xs text-indigo-400 font-medium">{activity.subject}</p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-4">
+                        {result.suggestions && result.suggestions.length > 0 ? (
+                          result.suggestions.map((s, i) => (
+                            <div key={i} className="p-6 rounded-3xl bg-white border border-slate-100 border-l-[6px] border-l-indigo-600 shadow-sm hover:shadow-md transition-shadow">
+                              <span className="text-[10px] font-black uppercase text-indigo-400 tracking-widest">{s.category}</span>
+                              <h3 className="font-bold text-slate-800 text-lg mt-1">{s.action}</h3>
+                              <p className="text-slate-500 text-sm mt-2 leading-relaxed">{s.explanation}</p>
+                            </div>
+                          ))
+                        ) : (
+                          <p className="text-slate-400 italic text-center py-8">L'IA n'a pas pu générer de suggestions spécifiques.</p>
+                        )}
+                      </div>
+
+                      <div className="p-8 rounded-[2rem] bg-slate-900 text-white shadow-2xl relative overflow-hidden">
+                        <div className="absolute top-0 right-0 p-4 opacity-10">
+                          <svg className="w-24 h-24" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+                        </div>
+                        <span className="text-[10px] font-black uppercase text-indigo-400 tracking-[0.2em] mb-4 block">Conseil général de l'IA</span>
+                        <p className="text-md italic font-medium leading-relaxed opacity-90 relative z-10">"{result.generalAdvice}"</p>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row gap-4 pt-6 no-print">
+                        <button onClick={() => setStep(1)} className="flex-1 py-4 text-slate-400 font-bold uppercase text-[10px] tracking-widest hover:text-slate-600 transition-colors">Recommencer</button>
+                        <button onClick={() => window.print()} className="flex-[2] py-4 bg-slate-100 text-slate-800 rounded-2xl font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2 hover:bg-slate-200 transition-all">
+                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
+                           Exporter en PDF / Imprimer
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </main>
+
+              <footer className="py-8 text-center no-print">
+                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">ÉduAdapt — Intelligence Artificielle au service de l'école inclusive</p>
+              </footer>
+            </div>
+          );
+        };
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
